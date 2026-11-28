@@ -342,3 +342,23 @@ def test_confidence_range_alone_does_not_determine_live_allocation():
         ]
         == 0
     )
+
+
+@pytest.mark.parametrize("mode,direction", [("heat", 1), ("cool", -1)])
+def test_no_test_once_the_house_is_past_the_dead_band(mode, direction):
+    """Live 11-27 08:45: house 23.9 °C (setpoint 22), a room 4 °C over, yet a
+    heat test ran at full output because one room was still below the band."""
+    config, state, model, devices, values = live(mode)
+    readings = {r: Reading(t) for r, t in values.items()}
+    control(config, state, readings, devices, 7200, learning=model)
+    assert state.excitation["system"] == UNIT
+    # Every room under the test ceiling, one still cold, the house past the band.
+    values = dict.fromkeys(values, 22 + direction * 1.4)
+    values[ROOMS[0]] = 22 - direction * 1
+    readings = {r: Reading(t) for r, t in values.items()}
+    control(config, state, readings, devices, 7260, learning=model)
+    assert not state.excitation
+    state.experiment_info[UNIT]["next_eligible"] = 0
+    control(config, state, readings, devices, 7320, learning=model)
+    assert not state.excitation
+    assert state.experiment_info[UNIT]["skip_reason"] == "house past the dead band"

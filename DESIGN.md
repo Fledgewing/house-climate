@@ -2245,6 +2245,18 @@ and the house again fell to 21.0 °C. The off/cool spells (4–12 h a day) preda
   and morning cases, real overheating (24.1 °C → cool), warm outdoors, the summer mirror
   and the veto of the current mode.
 
+## v0.5.27: no learning test past the dead band
+
+Coasting (v0.5.25/26) keeps heat_cool in heat when the house overshoots, which removed the
+old brake: above setpoint + dead band the unit used to switch to cool, which also stopped
+heat tests. From 11-25 to 11-28 the house mean ran 22.5-23.1 °C (11-21..24: 21.8-22.3), up
+to 24.4 °C, with the warmest room up to 4 °C over. `excitation_target` started a full-output
+heat test whenever any counted room was half a comfort band below the setpoint; with one
+zone and a 2-4 °C room spread that is almost always, so tests sent the Bryant 25-28 °C at
+house 23.9 °C. A test now needs the house mean less than the dead band past the setpoint in
+its direction (skip reason "house past the dead band"); a running test ends there unless a
+room ceiling abort is waiting for the minimum run.
+
 ## v0.5.26: return to the main mode inside the dead band
 
 v0.5.25 stopped new switches into cool on an overshoot, but at 17:40 on 11-24 (installed

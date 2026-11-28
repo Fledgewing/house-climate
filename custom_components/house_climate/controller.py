@@ -502,9 +502,20 @@ def excitation_target(
         }
     rooms = counted_rooms(config, values)
     direction = 1 if mode == "heat" else -1
-    helps = mode in ("heat", "cool") and any(
-        direction * (values[room] - state.setpoint) < -config.get("comfort_band", 1) / 2
-        for room in rooms
+    # A heat/cool test at full output once the house is a dead band past the
+    # setpoint overheats every warm room (live 11-25..28, coasting in heat:
+    # house 24 °C, a room 4 °C over, tests still sending 28 °C).
+    past = house is not None and direction * (house - state.setpoint) >= config.get(
+        "deadband", 1
+    )
+    helps = (
+        mode in ("heat", "cool")
+        and not past
+        and any(
+            direction * (values[room] - state.setpoint)
+            < -config.get("comfort_band", 1) / 2
+            for room in rooms
+        )
     )
     room_names = {
         m["entity_id"]: m.get("name", m["entity_id"]) for m in config["sensors"]
@@ -536,6 +547,8 @@ def excitation_target(
             reason = "missing house data"
         elif mode not in ("heat", "cool"):
             reason = "inactive mode"
+        elif past:
+            reason = "house past the dead band"
         elif not helps:
             reason = "no counted room needs " + (
                 "heat" if mode == "heat" else "cooling"
