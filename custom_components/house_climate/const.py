@@ -66,6 +66,7 @@ COMMAND_DEFAULTS = {
     # v0.5.25: a suspension also clears after this many agreeing checks in a
     # row (a slow unit gives about one check an hour).
     "command_clear_run": 4,
+    "setpoint_limit_hours": 24,
     # Latent effort block length (minutes); response delays are latent.DELAYS.
     "latent_block_minutes": 15,
 }

@@ -2245,6 +2245,20 @@ and the house again fell to 21.0 °C. The off/cool spells (4–12 h a day) preda
   and morning cases, real overheating (24.1 °C → cool), warm outdoors, the summer mirror
   and the veto of the current mode.
 
+## v0.5.28: learned setpoint limits
+
+From 11-28 13:40 to 11-29 07:00 the house fell from 21.8 to 19.8 °C with the Bryant idle.
+Its own sensor read 23-24 °C (it sits in a warm spot), so heat targets were 26-27 °C (own
++ `on_margin` 3). Every fetch showed the unit still in heat at its old 21.5 °C; the targets
+it did take since 11-27 were all at or below 25 °C (25 heating at 09:05 on 11-29). The
+v0.5.25 verdict recorded those refusals as a rejected heat mode, which only stopped
+trusting the label. `CommandChecks.setpoint` now records, per system and mode, the best
+target taken and the closest refused one; `limit` returns the accepted target (or one step
+inside the refused one) while a refusal is newer than `setpoint_limit_hours`. The
+coordinator narrows the Device's max_temp (heat) or min_temp (cool) to it, so every target
+path (tests, on targets, modulating targets) is clamped. A target taken at or past the
+refused one clears the limit.
+
 ## v0.5.27: no learning test past the dead band
 
 Coasting (v0.5.25/26) keeps heat_cool in heat when the house overshoots, which removed the

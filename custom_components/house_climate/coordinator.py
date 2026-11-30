@@ -707,6 +707,12 @@ class HouseCoordinator(DataUpdateCoordinator):
         taken = echoed and not outside
         if landed:
             self.reporting.checks.verdict(key, command["mode"], reported_at, taken)
+            if mode == command["mode"] and not outside:
+                # In the commanded mode but another setpoint: the target was
+                # refused, not the mode (v0.5.28).
+                self.reporting.checks.setpoint(
+                    key, command["mode"], command["target"], taken, reported_at
+                )
             if not taken:
                 # The report time can arrive before the unit's own setting, so
                 # an earlier pass may already have checked this report.
@@ -1174,7 +1180,11 @@ class HouseCoordinator(DataUpdateCoordinator):
 
     def add_check_info(self, key, info):
         checks = self.reporting.checks.status(key)
-        if checks["checks"] or checks.get("rejected_modes"):
+        if (
+            checks["checks"]
+            or checks.get("rejected_modes")
+            or checks.get("setpoint_limits")
+        ):
             info["contradictions"] = checks
             if checks["suspended"]:
                 info["problem"] = "command_contradicted"
@@ -1648,11 +1658,23 @@ class HouseCoordinator(DataUpdateCoordinator):
                 if not entity or entity.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                     devices[entity_id] = Device(available=False)
                     continue
+                step = self.number(entity_id, "target_temp_step") or 0.5
+                minimum = self.number(entity_id, "min_temp") or 7
+                maximum = self.number(entity_id, "max_temp") or 35
+                # Setpoints the unit refused (v0.5.28) are not sent again.
+                checks = self.reporting.checks
+                hours = self.command_setting("setpoint_limit_hours")
+                ceiling = checks.limit(entity_id, "heat", now.timestamp(), step, hours)
+                floor_ = checks.limit(entity_id, "cool", now.timestamp(), step, hours)
+                if entity.state == "heat" and ceiling is not None:
+                    maximum = max(minimum, min(maximum, ceiling))
+                if entity.state == "cool" and floor_ is not None:
+                    minimum = min(maximum, max(minimum, floor_))
                 devices[entity_id] = Device(
                     mode=entity.state,
                     temperature=self.number(entity_id, "temperature"),
-                    minimum=self.number(entity_id, "min_temp") or 7,
-                    maximum=self.number(entity_id, "max_temp") or 35,
+                    minimum=minimum,
+                    maximum=maximum,
                     preset=entity.attributes.get("preset_mode"),
                     hvac_action=entity.attributes.get("hvac_action"),
                     current_temperature=self.number(entity_id, "current_temperature"),

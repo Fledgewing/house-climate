@@ -632,3 +632,66 @@ async def test_refused_cool_is_not_a_contradiction_and_not_trusted(hass, setting
     assert not c.reporting.checks.is_rejected(CLOUD, "cool")
     assert c.action_sources[CLOUD]["command"]["class"] == "on"
     assert not c.reporting.checks.suspended(CLOUD)
+
+
+def test_setpoint_limit_learns_the_highest_accepted_heat_target():
+    """Live 11-28/29: 25 °C heat taken, 25.5-27 °C kept at the old 21.5 °C."""
+    checks = CommandChecks()
+    assert checks.limit(CLOUD, "heat", 0) is None
+    checks.setpoint(CLOUD, "heat", 25.0, True, 0)
+    assert checks.limit(CLOUD, "heat", 0) is None
+    checks.setpoint(CLOUD, "heat", 27.0, False, 100)
+    assert checks.limit(CLOUD, "heat", 200) == 25.0
+    checks.setpoint(CLOUD, "heat", 26.0, False, 300)
+    assert checks.limit(CLOUD, "heat", 400) == 25.0
+    # Saved and restored.
+    restored = CommandChecks(rejected=None, limits=checks.limits)
+    assert restored.limit(CLOUD, "heat", 400) == 25.0
+    assert checks.status(CLOUD)["setpoint_limits"]["heat"]["refused"] == 26.0
+    # A target taken at or past the refused one clears the limit.
+    checks.setpoint(CLOUD, "heat", 26.0, True, 500)
+    assert checks.limit(CLOUD, "heat", 600) is None
+
+
+def test_setpoint_limit_without_accepted_steps_inside_and_expires():
+    checks = CommandChecks()
+    checks.setpoint(CLOUD, "cool", 20.0, False, 0)
+    assert checks.limit(CLOUD, "cool", 10, 0.5) == 20.5
+    assert checks.limit(CLOUD, "heat", 10) is None
+    assert checks.limit(CLOUD, "cool", 25 * 3600, 0.5, hours=24) is None
+    # A refusal at or inside an accepted target drops that accepted target.
+    checks.setpoint(CLOUD, "heat", 25.0, True, 0)
+    checks.setpoint(CLOUD, "heat", 24.5, False, 10)
+    assert checks.limit(CLOUD, "heat", 20) == 24.0
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_refused_heat_setpoint_caps_the_next_target(hass, settings):
+    start = dt_util.utcnow()
+    entry, c = await setup(hass, settings, start, action="idle")
+    c.reporting.checks.setpoint(CLOUD, "heat", 25.0, True, start.timestamp() - 7200)
+    sent = start - timedelta(minutes=30)
+    c.command_settings[CLOUD] = {
+        "mode": "heat",
+        "target": 26.5,
+        "sent_at": sent.timestamp(),
+    }
+    # The fetch: still heat, but the unit kept 21.5 °C.
+    await tick_at(c, start, "20", fetched=start, temperature=21.5)
+    assert c.reporting.checks.limit(CLOUD, "heat", start.timestamp()) == 25.0
+    assert (
+        c.action_sources[CLOUD]["contradictions"]["setpoint_limits"]["heat"]["refused"]
+        == 26.5
+    )
+    from custom_components.house_climate import coordinator as module
+
+    seen = {}
+    real = module.control
+
+    def spy(config, state, readings, devices, *args, **kwargs):
+        seen.update(devices)
+        return real(config, state, readings, devices, *args, **kwargs)
+
+    with patch.object(module, "control", spy):
+        await tick_at(c, start + timedelta(minutes=5), "20")
+    assert seen[CLOUD].maximum == 25.0

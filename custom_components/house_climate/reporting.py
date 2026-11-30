@@ -29,6 +29,7 @@ class Reporting:
         self.checks = CommandChecks(
             saved.get("checks") if saved.get("checks_version") == 2 else None,
             saved.get("rejected"),
+            saved.get("limits"),
         )
 
     def activity(self, now, actions, window):
@@ -77,6 +78,7 @@ class Reporting:
             "checks": self.checks.to_dict(),
             "checks_version": 2,
             "rejected": self.checks.rejected,
+            "limits": self.checks.limits,
         }
 
 
@@ -136,9 +138,16 @@ class CommandChecks:
     `rejected` (v0.5.25) holds, per system and commanded mode, the report time
     at which a fresh report showed a command in that mode was not taken (the
     unit kept another setting). Cleared when a later report shows one taken.
+
+    `limits` (v0.5.28) learns the setpoint a unit accepts per mode. Live 11-28:
+    the Bryant took heat setpoints up to 25 °C and kept its old one (21.5 °C)
+    for every 25.5-27 °C target, so it idled all night at a 20 °C house. A
+    refused target past the best accepted one sets a limit at that accepted
+    target (or one step inside the refused one); a target taken at or past the
+    refused one, or `setpoint_limit_hours` without a refusal, clears it.
     """
 
-    def __init__(self, saved=None, rejected=None):
+    def __init__(self, saved=None, rejected=None, limits=None):
         self.systems = {
             key: {
                 "results": list(value.get("results", [])),
@@ -151,6 +160,11 @@ class CommandChecks:
         self.undo = {}
         self.rejected = {
             key: dict(modes) for key, modes in (rejected or {}).items() if modes
+        }
+        self.limits = {
+            key: {mode: dict(entry) for mode, entry in modes.items()}
+            for key, modes in (limits or {}).items()
+            if modes
         }
 
     def check(self, key, reported, contradicted, settings=None):
@@ -207,6 +221,40 @@ class CommandChecks:
         if not modes:
             self.rejected.pop(key, None)
 
+    def setpoint(self, key, mode, target, taken, now):
+        """A fresh report showed a heat/cool `target` taken or refused."""
+        if mode not in ("heat", "cool") or target is None:
+            return
+        direction = 1 if mode == "heat" else -1
+        entry = self.limits.setdefault(key, {}).setdefault(
+            mode, {"accepted": None, "refused": None, "refused_at": None}
+        )
+        accepted, refused = entry["accepted"], entry["refused"]
+        if taken:
+            if accepted is None or direction * (target - accepted) > 0:
+                entry["accepted"] = target
+            if refused is not None and direction * (target - refused) >= 0:
+                entry["refused"] = entry["refused_at"] = None
+        else:
+            if refused is None or direction * (target - refused) < 0:
+                entry["refused"] = target
+            entry["refused_at"] = now
+            if accepted is not None and direction * (accepted - target) >= 0:
+                entry["accepted"] = None
+
+    def limit(self, key, mode, now, step=0.5, hours=24):
+        """The setpoint not to pass in `mode`, or None."""
+        entry = self.limits.get(key, {}).get(mode)
+        if not entry or entry["refused"] is None:
+            return None
+        if now - entry["refused_at"] > hours * 3600:
+            entry["refused"] = entry["refused_at"] = None
+            return None
+        if entry["accepted"] is not None:
+            return entry["accepted"]
+        direction = 1 if mode == "heat" else -1
+        return entry["refused"] - direction * step
+
     def is_rejected(self, key, mode):
         return mode in self.rejected.get(key, {})
 
@@ -226,6 +274,19 @@ class CommandChecks:
             **(
                 {"rejected_modes": sorted(self.rejected[key])}
                 if self.rejected.get(key)
+                else {}
+            ),
+            **(
+                {
+                    "setpoint_limits": {
+                        mode: entry
+                        for mode, entry in self.limits[key].items()
+                        if entry["refused"] is not None
+                    }
+                }
+                if any(
+                    e["refused"] is not None for e in self.limits.get(key, {}).values()
+                )
                 else {}
             ),
         }

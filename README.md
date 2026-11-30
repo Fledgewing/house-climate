@@ -1,6 +1,6 @@
 # House Climate
 
-A Home Assistant custom integration that makes several HVAC systems act as one house thermostat. Version 0.5.27 targets Home Assistant 2026.10 and Python 3.14.2+, with temperatures in °C.
+A Home Assistant custom integration that makes several HVAC systems act as one house thermostat. Version 0.5.28 targets Home Assistant 2026.10 and Python 3.14.2+, with temperatures in °C.
 
 The setpoint is the center of the smallest predicted temperature band across the counted rooms.
 The default `objective: "band"` minimizes the largest priority-scaled room deviation from it,
@@ -52,6 +52,12 @@ outdoor temperature keeps the old switch; a coast margin of 0 restores it. The o
 (0.5.26), a spell in the other mode or off ends as soon as the house is back inside the dead band
 (cool while the outdoor air cools the house: below setpoint + dead band; off: past the setpoint),
 and at once when the outdoor temperature rules out the current mode (heat, idle, instead of off). Since 0.5.27 no learning test starts, and a running one ends, once the house mean is a dead band past the setpoint in the test's direction, even if one room is still on the other side. Explicit heat/cool requests take effect immediately, subject to the outdoor veto. Starts and stops obey cycling protection on scheduled and immediate passes. Explicit House off and outdoor vetoes still stop operation.
+
+Version 0.5.28 learns which setpoints a slow cloud-read unit accepts: when a fresh report
+shows the unit in the commanded mode but still at another setpoint, targets past the best one
+it took are not sent again (heat: a ceiling, cool: a floor) for `setpoint_limit_hours` (24 h)
+or until a target past the limit is taken. The limit shows as `setpoint_limits` in the
+system's contradictions diagnostics.
 
 Version 0.5.25 does not trust a command a slow cloud-read unit refused: when a report made
 after a command shows the unit kept another setting, that report is not counted against the
