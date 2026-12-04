@@ -307,6 +307,9 @@ class HouseCoordinator(DataUpdateCoordinator):
                 key: list(points)
                 for key, points in saved.get("fresh_thermostat_points", {}).items()
             }
+            staging = saved.get("self_staging", {})
+            self.state.stage_bias = dict(staging.get("bias", {}))
+            self.state.stage_trim = dict(staging.get("trim", {}))
             self.reporting = Reporting(saved.get("reporting"))
             self.command_settings = {
                 key: dict(value)
@@ -2152,6 +2155,11 @@ class HouseCoordinator(DataUpdateCoordinator):
                     "report_marks": self.report_marks,
                     # v0.5.24: its own key, so v0.5.23 still loads "state".
                     "fresh_thermostat_points": self.state.fresh_thermostat_points,
+                    # v0.5.29: its own key, so older versions still load "state".
+                    "self_staging": {
+                        "bias": self.state.stage_bias,
+                        "trim": self.state.stage_trim,
+                    },
                     "latent": self.latent.to_dict(),
                     "filters": {key: f.to_dict() for key, f in self.filters.items()},
                 }

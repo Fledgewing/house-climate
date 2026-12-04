@@ -86,6 +86,10 @@ class ControlState:
         self.fresh_thermostat_points: dict[str, list[float]] = {}
         self.fresh_reports: dict[str, dict] = {}
         self.slow_reporters: set[str] = set()
+        # v0.5.29 self-staging units (own Store key `self_staging`): the
+        # learned own-sensor offset from the house and the slow trim.
+        self.stage_bias: dict[str, float] = {}
+        self.stage_trim: dict[str, float] = {}
 
     def observe_fresh_report(self, key, device, reported, fresh, window):
         """Record a thermostat point only from a cleanly observed transition.
@@ -655,6 +659,47 @@ def excitation_target(
             "others": {k: v for k, v in allocated.items() if k != key},
         }
         break
+
+
+def self_staging_target(config, state, key, device, values, house, mode, step, test):
+    """Setpoint for a unit that stages itself (v0.5.29).
+
+    Multi-stage thermostats (the Bryant) pick low or high stage from how far
+    their own sensor is from the setpoint, so the house gives them a steady
+    setpoint instead of full on/off: the house setpoint, plus the learned
+    offset of the unit's own sensor from the house mean, plus a slow trim that
+    centres the room spread on the setpoint. A learning test adds a small step
+    instead of a full-output burst. Every part is bounded, so a lost
+    connection leaves a sane setpoint. `step` is the elapsed seconds to
+    integrate (0 between control intervals).
+    """
+    limit = config.get("stage_trim_limit", 2.0)
+    offset_limit = config.get("stage_offset_limit", 4.0)
+    own = device.current_temperature
+    bias = state.stage_bias.get(key)
+    if own is not None and isfinite(own) and house is not None:
+        sample = clamp(own - house, -offset_limit, offset_limit)
+        if bias is None:
+            bias = sample
+        elif step:
+            tau = config.get("stage_offset_hours", 6.0) * 3600
+            bias += (sample - bias) * min(1.0, step / tau)
+    bias = clamp(bias or 0.0, -offset_limit, offset_limit)
+    state.stage_bias[key] = bias
+    rooms = [values[r] for r in counted_rooms(config, values)] or (
+        [house] if house is not None else []
+    )
+    trim = state.stage_trim.get(key, 0.0)
+    if rooms and step:
+        centre = (max(rooms) + min(rooms)) / 2
+        gain = config.get("stage_trim_gain", 0.5)
+        trim += gain * (state.setpoint - centre) * step / 3600
+    trim = clamp(trim, -limit, limit)
+    state.stage_trim[key] = trim
+    direction = 1 if mode == "heat" else -1
+    nudge = direction * config.get("stage_test_step", 1.0) if test else 0.0
+    target = state.setpoint + bias + clamp(trim + nudge, -limit, limit)
+    return target, bias, trim
 
 
 @dataclass
@@ -1336,6 +1381,7 @@ def control(
             )
             continue
         target = state.setpoint
+        staging = bool(system.get("self_staging")) and house is not None
         if house is None:
             notes.append(f"{entity_id}: no usable room sensors; using house setpoint.")
         elif mode in ("heat", "cool"):
@@ -1348,7 +1394,10 @@ def control(
                     values.keys() & learning.rows.keys(),
                     config.get("explore_threshold", 0.8),
                 )
-                if learning and entity_id in learning.systems and not state.excitation
+                if learning
+                and entity_id in learning.systems
+                and not state.excitation
+                and not staging
                 else 0
             )
             if dt and measured_efforts is not None:
@@ -1412,12 +1461,32 @@ def control(
                 if effort > 0
                 else own - direction * config.get("off_margin", 3.0)
             )
-            if state.excitation.get("system") == entity_id and high > 0:
-                target = (
-                    max(state.excitation["target"], target)
-                    if direction > 0
-                    else min(state.excitation["target"], target)
+            testing = state.excitation.get("system") == entity_id and high > 0
+            if staging:
+                target, bias, trim = self_staging_target(
+                    config,
+                    state,
+                    entity_id,
+                    device,
+                    values,
+                    house,
+                    mode,
+                    min(elapsed, 2 * interval) if dt else 0,
+                    testing,
                 )
+                notes.append(
+                    f"{device.name or entity_id} stages itself: setpoint "
+                    f"{state.setpoint:g} + own-sensor offset {bias:+.2f} + trim {trim:+.2f}"
+                    + (" + test step" if testing else "")
+                    + f" = {target:.2f} °C."
+                )
+            if testing:
+                if not staging:
+                    target = (
+                        max(state.excitation["target"], target)
+                        if direction > 0
+                        else min(state.excitation["target"], target)
+                    )
                 notes.append(
                     f"testing {device.name or entity_id} for {config.get('excite_minutes', 60):g} min to learn its effect on "
                     + ", ".join(
@@ -1475,7 +1544,8 @@ def control(
             state.target_adjustments[entity_id] = state.rounding_errors.get(
                 entity_id, 0
             )
-        held = state.excitation.get("system") == entity_id
+        # A self-staging setpoint is not dithered by the rounding carry.
+        held = staging or state.excitation.get("system") == entity_id
         adjusted = raw_target + (
             0 if held else state.target_adjustments.get(entity_id, 0)
         )
@@ -1484,6 +1554,15 @@ def control(
             device.minimum,
             device.maximum,
         )
+        if (
+            staging
+            and device.mode == mode
+            and device.temperature is not None
+            and abs(raw_target - device.temperature) < 0.75 * device.step
+        ):
+            # Within three quarters of a step of the current setpoint: keep
+            # it, so a slow cloud unit is not re-sent a setpoint every pass.
+            target = device.temperature
         if dt and not held:
             state.rounding_errors[entity_id] = clamp(
                 adjusted - target, -device.step / 2, device.step / 2
@@ -1495,7 +1574,7 @@ def control(
             own = device.current_temperature
             if own is None or not isfinite(own):
                 own = house
-            hold = cycling_hold(config, state, entity_id, now)
+            hold = None if staging else cycling_hold(config, state, entity_id, now)
             if house is None and entity_id in state.unrequested_starts:
                 hold = False
             in_band = rooms_in_band(config, values, state.setpoint)
@@ -1504,7 +1583,10 @@ def control(
                 required = state.demand_on(entity_id)
             if required is None and house is not None:
                 required = abs(state.efforts.get(entity_id, 0)) > 0
-            if own is not None and required is not None:
+            if staging:
+                # The unit's own thermostat decides on/off and stage.
+                required = None
+            elif own is not None and required is not None:
                 was_on = direction * (target - own) > 0
                 if required:
                     if system.get("modulating", device.step < 0.5):

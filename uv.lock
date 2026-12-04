@@ -1276,7 +1276,7 @@ wheels = [
 
 [[package]]
 name = "house-climate"
-version = "0.5.28"
+version = "0.5.29"
 source = { virtual = "." }
 
 [package.dev-dependencies]

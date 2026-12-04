@@ -568,6 +568,7 @@ async def test_config_flow_empty_defaults_and_selector_filters(hass):
         "min_off_minutes",
         "max_starts_per_hour",
         "modulating",
+        "self_staging",
         "run_sensor",
         "run_threshold",
         "supply_sensor",

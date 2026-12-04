@@ -230,6 +230,7 @@ class HouseSteps:
                 "min_off_minutes",
                 "max_starts_per_hour",
                 "modulating",
+                "self_staging",
             ):
                 if key in user_input:
                     system[key] = user_input[key]
@@ -317,6 +318,10 @@ class HouseSteps:
                     vol.Optional(
                         "modulating",
                         description={"suggested_value": system.get("modulating")},
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        "self_staging",
+                        description={"suggested_value": system.get("self_staging")},
                     ): selector.BooleanSelector(),
                     **fan_fields,
                     vol.Optional(
@@ -502,6 +507,11 @@ class HouseSteps:
             ("run_margin", 0.5, 5, 0.5),
             ("on_margin", 0.5, 10, 0.5),
             ("off_margin", 0.5, 10, 0.5),
+            ("stage_trim_limit", 0, 5, 0.5),
+            ("stage_trim_gain", 0, 5, 0.1),
+            ("stage_offset_limit", 0, 8, 0.5),
+            ("stage_offset_hours", 0.5, 48, 0.5),
+            ("stage_test_step", 0, 3, 0.5),
             ("thermostat_hysteresis", 0, 3, 0.1),
             ("control_horizon_minutes", 5, 120, 5),
             ("effort_hysteresis", 0, 0.25, 0.01),

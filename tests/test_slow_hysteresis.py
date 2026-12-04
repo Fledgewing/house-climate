@@ -548,3 +548,22 @@ async def test_fetch_order_never_breaks_the_label(hass, settings, order, settle)
         # The next tick re-keys the mark with the mean from 20:07 (the 18:07
         # mark would give about 25.5).
         assert info[pt(20, 9, 10)]["own_est"] == pytest.approx(24.0, abs=0.1)
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_self_staging_state_has_its_own_store_key(hass, settings):
+    """v0.5.29: the learned offset and trim survive a restart, outside "state"."""
+    entry, c = await start(hass, settings)
+    c.state.stage_bias[CLOUD] = 2.5
+    c.state.stage_trim[CLOUD] = 0.75
+    with at(pt(18, 0)):
+        await c.async_tick()
+    saved = await c.store.async_load()
+    assert set(saved["state"]) == set(ControlState.__dataclass_fields__)
+    assert saved["self_staging"]["bias"][CLOUD] == 2.5
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    with at(pt(18, 1)):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.runtime_data.state.stage_bias[CLOUD] == 2.5
+    assert entry.runtime_data.state.stage_trim[CLOUD] == 0.75

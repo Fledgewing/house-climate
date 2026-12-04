@@ -1,6 +1,6 @@
 # House Climate
 
-A Home Assistant custom integration that makes several HVAC systems act as one house thermostat. Version 0.5.28 targets Home Assistant 2026.10 and Python 3.14.2+, with temperatures in °C.
+A Home Assistant custom integration that makes several HVAC systems act as one house thermostat. Version 0.5.29 targets Home Assistant 2026.10 and Python 3.14.2+, with temperatures in °C.
 
 The setpoint is the center of the smallest predicted temperature band across the counted rooms.
 The default `objective: "band"` minimizes the largest priority-scaled room deviation from it,
@@ -52,6 +52,17 @@ outdoor temperature keeps the old switch; a coast margin of 0 restores it. The o
 (0.5.26), a spell in the other mode or off ends as soon as the house is back inside the dead band
 (cool while the outdoor air cools the house: below setpoint + dead band; off: past the setpoint),
 and at once when the outdoor temperature rules out the current mode (heat, idle, instead of off). Since 0.5.27 no learning test starts, and a running one ends, once the house mean is a dead band past the setpoint in the test's direction, even if one room is still on the other side. Explicit heat/cool requests take effect immediately, subject to the outdoor veto. Starts and stops obey cycling protection on scheduled and immediate passes. Explicit House off and outdoor vetoes still stop operation.
+
+Version 0.5.29 adds **Stages itself** (`self_staging`, per system) for multi-stage thermostats
+such as a Bryant/Carrier Infinity. Instead of full-output on/off targets (own reading ± 3 °C),
+the unit gets a steady setpoint and picks its own stage from how far its sensor is from it:
+house setpoint + the learned offset of its own sensor from the house mean (averaged over
+`stage_offset_hours`, 6 h; at most `stage_offset_limit`, 4 °C) + a slow trim that centres the
+room spread on the setpoint (`stage_trim_gain`, 0.5 °C per °C-hour; at most `stage_trim_limit`,
+2 °C). A learning test adds `stage_test_step` (1 °C) within the trim limit instead of a
+full-output hour. Cycling holds, dither and the rounding carry do not apply; a setpoint within
+¾ step of the current one is kept, and the unit is never commanded off in heat or cool, so a
+lost cloud connection leaves a sane setpoint.
 
 Version 0.5.28 learns which setpoints a slow cloud-read unit accepts: when a fresh report
 shows the unit in the commanded mode but still at another setpoint, targets past the best one

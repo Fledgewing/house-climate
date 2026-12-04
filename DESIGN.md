@@ -2245,6 +2245,24 @@ and the house again fell to 21.0 °C. The off/cool spells (4–12 h a day) preda
   and morning cases, real overheating (24.1 °C → cool), warm outdoors, the summer mirror
   and the veto of the current mode.
 
+## v0.5.29: self-staging thermostats
+
+The Bryant's target step (0.5 °C) made it an on/off unit: full output meant its own reading
++ 3 °C, off its own reading − 3 °C. A two-stage Infinity system then ran high stage on every
+call and overshot, and the learning tests sent 27-29.5 °C. On 12-04 at 05:50 a test sent
+27.5 °C, the Carrier login failed for six hours (HA log: credentials rejected), and the house
+reached 27.1 °C. The thermostat already chooses its stage from the setpoint error and time,
+so for a `self_staging` system the house is the outer loop only:
+`target = setpoint + bias + clamp(trim + test, ±stage_trim_limit)`.
+`bias` is an EWMA (`stage_offset_hours`) of own reading − house mean, bounded by
+`stage_offset_limit`; the thermostat sits in a warm spot (≈ +2.5 °C). `trim` integrates
+setpoint − mid-range of the counted rooms at `stage_trim_gain` °C per °C-hour, so the room
+spread is centred on the setpoint, as the band objective intends. `test` is ±`stage_test_step`
+while a learning test holds the unit. `self_staging_target` (controller) computes it; the on/off
+block (cycling holds, required demand, off targets, finishing runs) is skipped, and so are the
+dither and the rounding carry. Worst case with every bound reached: setpoint + 6 °C on the
+unit's own (warm) sensor. State is in its own Store key `self_staging` (bias, trim).
+
 ## v0.5.28: learned setpoint limits
 
 From 11-28 13:40 to 11-29 07:00 the house fell from 21.8 to 19.8 °C with the Bryant idle.
